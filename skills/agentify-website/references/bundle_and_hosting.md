@@ -34,7 +34,7 @@ editing the copy.
 ## Update an existing site
 
 A site keeps the runtime it was made with, so a fix in the skill reaches it only when you
-copy `runtime/` again:
+copy it again:
 
 1. Compare `<out>/runtime` with the skill's `runtime/`. If the owner has edited the copy,
    tell the user which edits the new copy would lose, and ask before you go on.
@@ -42,7 +42,14 @@ copy `runtime/` again:
    folder: files the skill has removed would stay.
 3. Keep the site's `.network.json` as it is. The current runtime runs network files built
    before toolbox agents, and gives each agent every action it may call.
-4. Run the site's tests and try it ("Serving and trying it" below).
+4. Compare the site's `site.js` with the skill's `templates/site.js`, and carry over the
+   template's changes outside `GREETING`, `DIALOGS` and `reviewDetails`, which the site
+   filled in. Some fixes are there, such as not asking for a key on a publisher-funded
+   site.
+5. Run the site's tests and try it ("Serving and trying it" below). Do not run
+   `build_network.mjs --check` unless you also change the HOCON and build again. For a
+   network made before toolbox agents, it lists errors that ask for `website_<action>`
+   tools on each agent. Fixing them is the rebuild below.
 
 Build the network again only when you change the HOCON or want to choose the actions per
 agent. The current `build_network.mjs` then asks each agent to list its `website_<action>`
