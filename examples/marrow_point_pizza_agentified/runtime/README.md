@@ -50,7 +50,8 @@ Edited files. Each one has a line near its top saying that it was changed:
   are shown one at a time.
   A link the visitor types into a link slot, or one saved from an earlier visit, must pass
   the published `peer_policy` of the network that asks for it before the runtime contacts
-  that site, and it no longer allows its origin for the rest of the page. A link the
+  that site, and it no longer allows its origin for the rest of the page. A saved link
+  the policy refuses is removed, so the next message asks for a link again. A link the
   publisher binds in `links.json` works as before.
 - `cruse.js` accepts CRUSE replies without code fences and merges forms from several
   agents into one. It also tells agents about the `render_cruse` tool.

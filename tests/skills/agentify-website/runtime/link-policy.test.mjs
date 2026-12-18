@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Engine } from "../../../../skills/agentify-website/runtime/engine.js";
 import { FakeSites } from "./fake_sites.mjs";
+import { FakeStorage } from "./fake_storage.mjs";
 
 /**
  * Runs one visitor turn on a caller site whose front agent calls an unbound link slot,
@@ -49,11 +50,12 @@ class LinkPolicyTest {
    *
    * :param sites: The fake sites.
    * :param target: The URL the visitor types.
-   * :return: The run: the cards shown and the trace events.
+   * :return: The run: the cards shown, the link prompts and the trace events.
    */
   static async runTurn(sites, target) {
     const run = {
       cards: [],
+      prompts: 0,
       trace: [],
     };
     sites.install();
@@ -63,7 +65,10 @@ class LinkPolicyTest {
         byokKey: FakeSites.KEY,
         modelOverride: "visitor-model",
       });
-      engine.onLinkRequired = async () => target;
+      engine.onLinkRequired = async () => {
+        run.prompts += 1;
+        return target;
+      };
       engine.onConsent = async (info) => {
         run.cards.push(info);
         return "allow";
@@ -74,6 +79,24 @@ class LinkPolicyTest {
       sites.restore();
     }
     return run;
+  }
+
+  /**
+   * Put storage in place of the browser's localStorage.
+   *
+   * :param storage: The storage.
+   * :return: A function that puts back the localStorage it replaced.
+   */
+  static useStorage(storage) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {value: storage, writable: true, configurable: true});
+    return () => {
+      if (saved) {
+        Object.defineProperty(globalThis, "localStorage", saved);
+      } else {
+        delete globalThis.localStorage;
+      }
+    };
   }
 
   /**
@@ -120,8 +143,33 @@ class LinkPolicyTest {
     assert.deepEqual(LinkPolicyTest.outsideRequests(sites), [], "The runtime contacted a denied site.");
     assert.equal(run.cards.length, 0);
   }
+
+  /**
+   * Under a closed policy, a link saved on an earlier visit to an unlisted origin is
+   * refused and removed, so the next message asks the visitor for a link again.
+   */
+  static async testClosedPolicyDropsRefusedSavedLink() {
+    const sites = LinkPolicyTest.sites({mode: "closed"});
+    const storage = new FakeStorage();
+    const key = `nsdeploy-link-v1::${FakeSites.CALLER}::caller_net::${LinkPolicyTest.SLOT}`;
+    storage.setItem(key, `${LinkPolicyTest.OUTSIDE}/tour_desk`);
+    const restore = LinkPolicyTest.useStorage(storage);
+    try {
+      const first = await LinkPolicyTest.runTurn(sites, FakeSites.PARTNER_URL);
+      assert.equal(first.prompts, 0, "The saved link was not used.");
+      assert.deepEqual(LinkPolicyTest.outsideRequests(sites), [], "The runtime contacted a site the policy excludes.");
+      assert.match(JSON.stringify(first.trace), /outside\.test is not in caller_net's allowed_peers/);
+      assert.equal(storage.getItem(key), null, "The refused link is still saved.");
+      const second = await LinkPolicyTest.runTurn(sites, FakeSites.PARTNER_URL);
+      assert.equal(second.prompts, 1, "The visitor was not asked for a link again.");
+      assert.equal(sites.calls("partner_front"), 1, "The newly linked partner did not run.");
+    } finally {
+      restore();
+    }
+  }
 }
 
 test("a closed policy refuses a typed link to an unlisted origin before contacting it", LinkPolicyTest.testClosedPolicyRefusesUnlistedOrigin);
 test("a closed policy still links a typed link to a listed origin", LinkPolicyTest.testClosedPolicyLinksListedOrigin);
 test("an open policy refuses a typed link to a denied origin before contacting it", LinkPolicyTest.testOpenPolicyRefusesDeniedOrigin);
+test("a closed policy drops a refused saved link so the next message asks again", LinkPolicyTest.testClosedPolicyDropsRefusedSavedLink);

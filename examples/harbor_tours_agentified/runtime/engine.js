@@ -293,6 +293,10 @@ export class Engine {
     catch { return ""; }
   }
 
+  _forgetLink(base, networkName, reference) {
+    try { localStorage.removeItem(this._linkKey(base, networkName, reference)); } catch {}
+  }
+
   async _persistLink(base, networkName, reference, target) {
     try { localStorage.setItem(this._linkKey(base, networkName, reference), target); } catch {}
     if (this.top?.manifest?.deployment?.mode === "static") return;
@@ -359,7 +363,15 @@ export class Engine {
     if (!isPublished) {
       let origin = null;
       try { origin = new URL(String(target).trim()).origin; } catch {}
-      if (origin) this._assertAllowedPeer(origin, manifest);
+      if (origin) {
+        try {
+          this._assertAllowedPeer(origin, manifest);
+        } catch (err) {
+          // A saved link the policy now refuses is dropped, so the next message asks for a link again.
+          if (!needsValidation) this._forgetLink(base, network.name, reference);
+          throw err;
+        }
+      }
     }
     let normalized = target;
     if (needsValidation) {
