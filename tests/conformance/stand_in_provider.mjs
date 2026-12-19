@@ -480,8 +480,8 @@ export class StandInProvider {
     let value = null;
     const authorization = request.headers.authorization;
     if (typeof authorization === "string") {
-      const match = /^\s*bearer\s+(.*?)\s*$/i.exec(authorization);
-      value = match === null ? authorization : match[1];
+      const trimmed = authorization.trimStart();
+      value = /^bearer\s/i.test(trimmed) ? trimmed.slice("bearer".length).trim() : authorization;
     } else if (typeof request.headers["x-api-key"] === "string") {
       value = request.headers["x-api-key"];
     } else if (typeof request.headers["x-goog-api-key"] === "string") {
