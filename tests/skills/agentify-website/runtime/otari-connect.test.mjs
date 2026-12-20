@@ -80,7 +80,7 @@ class TestOtariConnect {
       await OtariConnect.start();
       const authUrl = new URL(browser.assigned.at(-1));
       const pending = JSON.parse(browser.session.getItem(TestOtariConnect.PENDING));
-      assert.equal(authUrl.origin + authUrl.pathname, "https://otari.ai/api/v1/oauth/apps/authorize");
+      assert.equal(authUrl.origin + authUrl.pathname, "https://api.otari.ai/api/v1/oauth/apps/authorize");
       assert.equal(authUrl.searchParams.get("client_id"), "https://tours.example");
       assert.equal(authUrl.searchParams.get("redirect_uri"), "https://tours.example/book/");
       assert.equal(authUrl.searchParams.get("response_type"), "code");
@@ -180,7 +180,7 @@ class TestOtariConnect {
       browser.visit(back.href);
       const result = await OtariConnect.finish();
       assert.equal(result?.status, "failed");
-      assert.match(result.message, /did not come from otari.ai/);
+      assert.match(result.message, /did not come from Otari/);
       assert.equal(browser.otari.exchanges.length, 0);
     } finally {
       browser.restore();
