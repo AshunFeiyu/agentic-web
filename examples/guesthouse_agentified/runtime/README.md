@@ -56,7 +56,8 @@ Edited files. Each one has a line near its top saying that it was changed:
   front-agent model, and passes this site's step limit, so a partner network cannot choose
   what the visitor pays for. Time the visitor spends on a consent card, the confirmation
   dialog or the link prompt does not count against the message's 90 seconds, and they
-  are shown one at a time.
+  are shown one at a time. `engine.js` treats an `onConsent` answer other than "allow",
+  "always" or "decline", including no answer, as "decline", and logs a warning.
 - `cruse.js` accepts CRUSE replies without code fences and merges forms from several
   agents into one. It also tells agents about the `render_cruse` tool.
 - `ui.js` shows a time picker for `format: "time"` fields and option labels from

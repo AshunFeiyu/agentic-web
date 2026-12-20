@@ -189,7 +189,7 @@ export class Engine {
       const decision = await this.onConsent(info);
       if (decision === "always") { this.consent.set(info.peerOrigin, "always"); return "allow"; }
       if (decision === "allow" || decision === "decline") return decision;
-      // Issue #284: an unknown hook answer must not open a cross-site call.
+      // An unknown hook answer must not open a cross-site call.
       console.warn(`onConsent answered ${JSON.stringify(decision)}; treated as "decline"`);
       return "decline";
     }, composition);
