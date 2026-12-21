@@ -14,12 +14,12 @@ export class MockOtari {
   /**
    * The page that starts the sign-in.
    */
-  static AUTHORIZE_URL = "https://otari.ai/api/v1/oauth/apps/authorize";
+  static AUTHORIZE_URL = "https://api.otari.ai/api/v1/oauth/apps/authorize";
 
   /**
-   * The issuer otari.ai names in its reply.
+   * The issuer Otari names in its reply: its API host.
    */
-  static ISSUER = "https://otari.ai";
+  static ISSUER = "https://api.otari.ai";
 
   /**
    * Start with no codes, exchanges or chat requests.
@@ -81,7 +81,7 @@ export class MockOtari {
    */
   async answer(url, init) {
     const { host, pathname } = new URL(url);
-    if (init.method === "POST" && host === "otari.ai" && pathname === "/api/v1/oauth/apps/token") {
+    if (init.method === "POST" && host === "api.otari.ai" && pathname === "/api/v1/oauth/apps/token") {
       return this.exchangeCode(init);
     }
     if (init.method === "POST" && pathname === "/api/v1/chat/completions") return this.chat(host, init);
