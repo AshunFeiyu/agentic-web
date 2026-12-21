@@ -33,14 +33,13 @@ class TestOtariConnect {
   static PENDING = OtariConnect.PENDING_ITEM;
 
   /**
-   * Open a fake tab on a page, with a fresh mock otari.ai.
+   * Open a fake tab on a page, with a fresh mock Otari.
    *
    * :param page: The page's address.
-   * :param keyPrefix: The prefix of the keys the mock issues.
    * :return: The tab, already installed as the page's globals.
    */
-  static open(page = TestOtariConnect.PAGE, keyPrefix = undefined) {
-    const browser = new FakeBrowser(page, new MockOpenRouter(), new MockOtari(keyPrefix));
+  static open(page = TestOtariConnect.PAGE) {
+    const browser = new FakeBrowser(page, new MockOpenRouter(), new MockOtari());
     browser.install();
     return browser;
   }
@@ -49,11 +48,19 @@ class TestOtariConnect {
    * Start a sign-in and approve it on the mock, without finishing it.
    *
    * :param browser: The tab.
+   * :param region: The region of the account, "us" or "eu".
    * :return: The callback address the mock sent the visitor to.
    */
-  static async approve(browser) {
-    await OtariConnect.start();
+  static async approve(browser, region = "us") {
+    await OtariConnect.start(region);
     return browser.otari.approve(browser.assigned.at(-1));
+  }
+
+  /**
+   * Ignore a message the Connect button would show in the panel.
+   */
+  static ignoreReport() {
+    return undefined;
   }
 
   /**
@@ -80,7 +87,8 @@ class TestOtariConnect {
       await OtariConnect.start();
       const authUrl = new URL(browser.assigned.at(-1));
       const pending = JSON.parse(browser.session.getItem(TestOtariConnect.PENDING));
-      assert.equal(authUrl.origin + authUrl.pathname, "https://otari.ai/api/v1/oauth/apps/authorize");
+      assert.equal(authUrl.origin + authUrl.pathname, "https://api.otari.ai/api/v1/oauth/apps/authorize");
+      assert.equal(pending.region, "us");
       assert.equal(authUrl.searchParams.get("client_id"), "https://tours.example");
       assert.equal(authUrl.searchParams.get("redirect_uri"), "https://tours.example/book/");
       assert.equal(authUrl.searchParams.get("response_type"), "code");
@@ -129,20 +137,73 @@ class TestOtariConnect {
   }
 
   /**
-   * A key from otari.ai's EU region is saved as an Otari EU setup and used against the EU
-   * API, which is the only one that accepts it.
+   * The EU button signs in on the EU region's host, its reply names the EU issuer, and the
+   * code is swapped there. The EU key is saved as an Otari EU setup and used against the
+   * EU API, which is the only one that accepts it.
    */
-  static async testEuKeyUsesEuApi() {
-    const browser = TestOtariConnect.open(TestOtariConnect.PAGE, "otk_v1_eu_");
+  static async testEuSignInUsesEuRegion() {
+    const browser = TestOtariConnect.open();
     try {
-      browser.visit(await TestOtariConnect.approve(browser));
+      await OtariConnect.connect(TestOtariConnect.ignoreReport, "eu");
+      const authUrl = new URL(browser.assigned.at(-1));
+      assert.equal(authUrl.origin + authUrl.pathname, "https://eu.api.otari.ai/api/v1/oauth/apps/authorize");
+      assert.equal(JSON.parse(browser.session.getItem(TestOtariConnect.PENDING)).region, "eu");
+      browser.visit(browser.otari.approve(authUrl.href));
+      assert.equal(new URL(browser.href).searchParams.get("iss"), "https://eu.api.otari.ai");
       assert.equal((await OtariConnect.finish())?.status, "connected");
+      assert.equal(browser.otari.exchanges.length, 1);
+      assert.equal(browser.otari.exchanges[0].host, "eu.api.otari.ai");
       const setup = loadTabByokSetup();
+      assert.ok(setup.key.startsWith("otk_v1_eu_"), "The EU sign-in did not save an EU key.");
       assert.equal(setup.router, "https://eu.api.otari.ai/api/v1");
       assert.equal(getSelectedByokProfile()?.name, "Otari EU");
       const client = new LlmClient({ baseUrl: setup.router, apiKey: setup.key });
       await client.chat({ model: setup.model, messages: [{ role: "user", content: "Hi" }] });
       assert.equal(browser.otari.chats[0].host, "eu.api.otari.ai");
+    } finally {
+      browser.restore();
+    }
+  }
+
+  /**
+   * A reply that names the other region's issuer is refused before any key exchange, for
+   * a sign-in started in either region.
+   */
+  static async testOtherRegionIssuerRefused() {
+    const browser = TestOtariConnect.open();
+    try {
+      const fromEu = new URL(await TestOtariConnect.approve(browser, "eu"));
+      fromEu.searchParams.set("iss", "https://api.otari.ai");
+      browser.visit(fromEu.href);
+      const euResult = await OtariConnect.finish();
+      assert.equal(euResult?.status, "failed");
+      assert.match(euResult.message, /did not come from Otari/);
+
+      const fromUs = new URL(await TestOtariConnect.approve(browser, "us"));
+      fromUs.searchParams.set("iss", "https://eu.api.otari.ai");
+      browser.visit(fromUs.href);
+      const usResult = await OtariConnect.finish();
+      assert.equal(usResult?.status, "failed");
+      assert.match(usResult.message, /did not come from Otari/);
+      assert.equal(browser.otari.exchanges.length, 0);
+      assert.equal(loadTabByokSetup().key, "");
+    } finally {
+      browser.restore();
+    }
+  }
+
+  /**
+   * A pending sign-in whose region is neither "us" nor "eu" is not finished, and its code
+   * is never swapped.
+   */
+  static async testUnknownRegionNotFinished() {
+    const browser = TestOtariConnect.open();
+    try {
+      browser.visit(await TestOtariConnect.approve(browser));
+      TestOtariConnect.editPending(browser, "region", "mars");
+      assert.equal(await OtariConnect.finish(), null);
+      assert.equal(browser.otari.exchanges.length, 0);
+      assert.equal(loadTabByokSetup().key, "");
     } finally {
       browser.restore();
     }
@@ -180,7 +241,7 @@ class TestOtariConnect {
       browser.visit(back.href);
       const result = await OtariConnect.finish();
       assert.equal(result?.status, "failed");
-      assert.match(result.message, /did not come from otari.ai/);
+      assert.match(result.message, /did not come from Otari/);
       assert.equal(browser.otari.exchanges.length, 0);
     } finally {
       browser.restore();
@@ -304,9 +365,11 @@ class TestOtariConnect {
 
 test("start() sends the origin, an S256 challenge, a state and the suggested limits", TestOtariConnect.testStartSendsChallenge);
 test("a finished sign-in clears the address, saves the key and uses it", TestOtariConnect.testSignInSavesAndUsesKey);
-test("an EU key is saved for the EU API", TestOtariConnect.testEuKeyUsesEuApi);
+test("an EU sign-in uses the EU region and saves a key for the EU API", TestOtariConnect.testEuSignInUsesEuRegion);
 test("a reply with the wrong state is refused", TestOtariConnect.testWrongStateRefused);
 test("a reply from another issuer is refused", TestOtariConnect.testWrongIssuerRefused);
+test("a reply naming the other region's issuer is refused", TestOtariConnect.testOtherRegionIssuerRefused);
+test("a pending sign-in with an unknown region is not finished", TestOtariConnect.testUnknownRegionNotFinished);
 test("a code otari.ai refuses saves nothing", TestOtariConnect.testRefusedCodeSavesNothing);
 test("cancelling on the consent screen saves nothing", TestOtariConnect.testDeniedSignIn);
 test("a page's own code parameter is left alone", TestOtariConnect.testPageCodeLeftAlone);
