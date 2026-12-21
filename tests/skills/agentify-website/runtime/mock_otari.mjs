@@ -2,32 +2,41 @@ import { createHash } from "node:crypto";
 import { MockOpenRouter } from "./mock_openrouter.mjs";
 
 /**
- * A mock otari.ai: its sign-in, its key exchange and the chat endpoint of each region.
+ * A mock Otari: the sign-in, the key exchange and the chat endpoint of each region.
  *
  * approve() plays the visitor approving on the consent screen. It returns the address
- * otari.ai would send the visitor back to. As otari.ai does with an unregistered site, it
- * accepts the sign-in only when the client ID is the callback's origin. The key exchange
- * checks the client, the callback and the PKCE verifier, and each code works once. Each
- * chat request records the key, model and region. The keys are made-up strings.
+ * Otari would send the visitor back to. As Otari does with an unregistered site, it
+ * accepts the sign-in only when the client ID is the callback's origin. Each region signs
+ * in, names itself as issuer and swaps codes on its own host, and its keys carry its own
+ * prefix. The key exchange checks the region, the client, the callback and the PKCE
+ * verifier, and each code works once. Each chat request records the key, model and region.
+ * The keys are made-up strings.
  */
 export class MockOtari {
   /**
-   * The page that starts the sign-in.
+   * The page that starts a US sign-in.
    */
-  static AUTHORIZE_URL = "https://otari.ai/api/v1/oauth/apps/authorize";
+  static AUTHORIZE_URL = "https://api.otari.ai/api/v1/oauth/apps/authorize";
 
   /**
-   * The issuer otari.ai names in its reply.
+   * The issuer a US sign-in names in its reply: the US API host.
    */
-  static ISSUER = "https://otari.ai";
+  static ISSUER = "https://api.otari.ai";
+
+  /**
+   * The page that starts an EU sign-in.
+   */
+  static EU_AUTHORIZE_URL = "https://eu.api.otari.ai/api/v1/oauth/apps/authorize";
+
+  /**
+   * The issuer an EU sign-in names in its reply: the EU API host.
+   */
+  static EU_ISSUER = "https://eu.api.otari.ai";
 
   /**
    * Start with no codes, exchanges or chat requests.
-   *
-   * :param keyPrefix: The prefix of the keys this mock issues, "otk_v1_eu_" for the EU region.
    */
-  constructor(keyPrefix = "otk_v1_") {
-    this.keyPrefix = keyPrefix;
+  constructor() {
     this.codes = new Map();
     this.approvals = [];
     this.exchanges = [];
@@ -40,13 +49,19 @@ export class MockOtari {
    *
    * :param authUrl: The address the page sent the visitor to.
    * :return: The callback address with `code`, `state` and `iss`.
-   * :raises Error: When the address is not the sign-in page, the client ID is not the
-   *   callback's origin, or it has no S256 challenge.
+   * :raises Error: When the address is not a region's sign-in page, the client ID is not
+   *   the callback's origin, or it has no S256 challenge.
    */
   approve(authUrl) {
     const url = new URL(authUrl);
-    if (url.origin + url.pathname !== MockOtari.AUTHORIZE_URL) {
-      throw new Error(`Not the otari.ai sign-in page: ${authUrl}`);
+    const page = url.origin + url.pathname;
+    let region = "";
+    if (page === MockOtari.AUTHORIZE_URL) {
+      region = "us";
+    } else if (page === MockOtari.EU_AUTHORIZE_URL) {
+      region = "eu";
+    } else {
+      throw new Error(`Not an Otari sign-in page: ${authUrl}`);
     }
     const params = url.searchParams;
     const back = new URL(params.get("redirect_uri"));
@@ -63,12 +78,18 @@ export class MockOtari {
       challenge,
       clientId: params.get("client_id"),
       redirectUri: params.get("redirect_uri"),
-      key: `${this.keyPrefix}mock-key-${this.issued}`,
+      // A code works only at the token endpoint of the region that issued it.
+      host: url.host,
+      key: `${region === "eu" ? "otk_v1_eu_" : "otk_v1_"}mock-key-${this.issued}`,
     });
-    this.approvals.push({ limit: params.get("limit"), expiration: params.get("expiration") });
+    this.approvals.push({
+      region,
+      limit: params.get("limit"),
+      expiration: params.get("expiration"),
+    });
     back.searchParams.set("code", code);
     back.searchParams.set("state", params.get("state") || "");
-    back.searchParams.set("iss", MockOtari.ISSUER);
+    back.searchParams.set("iss", region === "eu" ? MockOtari.EU_ISSUER : MockOtari.ISSUER);
     return back.href;
   }
 
@@ -81,26 +102,29 @@ export class MockOtari {
    */
   async answer(url, init) {
     const { host, pathname } = new URL(url);
-    if (init.method === "POST" && host === "otari.ai" && pathname === "/api/v1/oauth/apps/token") {
-      return this.exchangeCode(init);
+    const apiHost = host === "api.otari.ai" || host === "eu.api.otari.ai";
+    if (init.method === "POST" && apiHost && pathname === "/api/v1/oauth/apps/token") {
+      return this.exchangeCode(host, init);
     }
     if (init.method === "POST" && pathname === "/api/v1/chat/completions") return this.chat(host, init);
     return MockOpenRouter.json(404, { detail: "Not Found" });
   }
 
   /**
-   * Swap a code for a key when the client, the callback and the verifier match.
+   * Swap a code for a key when the region, the client, the callback and the verifier match.
    *
+   * :param host: The API host the request went to.
    * :param init: The fetch options of the request.
-   * :return: The key, or a 400 error as otari.ai sends it.
+   * :return: The key, or a 400 error as Otari sends it.
    */
-  exchangeCode(init) {
+  exchangeCode(host, init) {
     const body = Object.fromEntries(new URLSearchParams(String(init.body)));
-    this.exchanges.push(body);
+    this.exchanges.push({ ...body, host });
     const entry = this.codes.get(body.code);
     const challenge = createHash("sha256").update(String(body.code_verifier || "")).digest("base64url");
-    const matches = entry && body.grant_type === "authorization_code" && body.client_id === entry.clientId
-      && body.redirect_uri === entry.redirectUri && challenge === entry.challenge;
+    const matches = entry && entry.host === host && body.grant_type === "authorization_code"
+      && body.client_id === entry.clientId && body.redirect_uri === entry.redirectUri
+      && challenge === entry.challenge;
     if (!matches) {
       return MockOpenRouter.json(400, {
         error: "invalid_grant",
